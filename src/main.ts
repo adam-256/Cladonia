@@ -5,7 +5,7 @@ import { Hud } from './ui/hud';
 import { attachInput } from './ui/input';
 import { OrbitCamera } from './ui/camera';
 import { clearState, hasState, loadState, saveState } from './store/save';
-import { buildPly, download } from './export';
+import { buildPly, download, zipOne } from './export';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -230,16 +230,62 @@ function boot() {
     app.cam.pitch = 0.62;
     sheet.hidden = true;
   });
-  // The hosted single-file build runs where downloads are refused.
-  if (__SINGLE__) $('exportBtn').hidden = true;
-  $('exportBtn').addEventListener('click', () => {
-    if (!app.world) return;
+  // Export: the dots you see as a PLY point cloud. The hosted single-file
+  // build hands it to the viewer through the page's downloads capability
+  // (zipped, a type every host accepts); elsewhere it is an ordinary download.
+  type Saver = { save(r: { filename: string; data: Blob }): Promise<{ status: string }> };
+  let saver: Saver | null = null;
+  let exporting = false;
+  const exportBtn = $('exportBtn');
+  if (__SINGLE__) {
+    exportBtn.hidden = true;
+    exportBtn.textContent = 'export .ply (zip)';
+    const host = (window as unknown as { claude?: { use?(n: string): Promise<unknown> } }).claude;
+    if (host?.use) {
+      host
+        .use('downloads')
+        .then((d) => {
+          saver = (d as Saver | null) ?? null;
+          exportBtn.hidden = !saver;
+        })
+        .catch(() => undefined);
+    }
+  }
+  exportBtn.addEventListener('click', async () => {
+    if (!app.world || exporting) return;
+    exporting = true;
+    const base = `genius-loci-${app.seed}-epoch${app.shownEpoch}`;
     try {
-      const { blob, count } = buildPly(app);
-      const ok = download(blob, `genius-loci-${app.seed}-epoch${app.shownEpoch}.ply`);
-      hud.toast(ok ? `Exported ${count.toLocaleString()} dots.` : 'Downloads are blocked here.');
+      const { bytes, count } = buildPly(app);
+      const n = count.toLocaleString();
+      if (!__SINGLE__) {
+        const ok = download(new Blob([bytes as BlobPart], { type: 'application/octet-stream' }), base + '.ply');
+        hud.toast(ok ? `Exported ${n} dots.` : 'Downloads are blocked here.');
+        return;
+      }
+      if (!saver) return;
+      hud.toast(`Packing ${n} dots…`);
+      const zip = await zipOne(base + '.ply', bytes);
+      try {
+        await saver.save({ filename: base + '.zip', data: zip });
+        hud.toast(`Saved ${n} dots: a PLY point cloud inside the zip.`);
+      } catch (e) {
+        const code = (e as { code?: string } | null)?.code;
+        if (code === 'declined') hud.toast('Export cancelled.');
+        else if (code === 'rate_limited') hud.toast('A save is already waiting for your answer.');
+        else if (code === 'too_large') hud.toast('Too large to save here. Scrub the history to an earlier epoch for a smaller cloud.');
+        else if (code === 'host_unavailable') {
+          hud.toast('This app cannot save files. Open the survey in a browser to export it.');
+          exportBtn.hidden = true;
+        } else {
+          hud.toast('Saving is not available here.');
+          exportBtn.hidden = true;
+        }
+      }
     } catch (e) {
       hud.toast('Export failed: ' + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      exporting = false;
     }
   });
   $('aboutBtn').addEventListener('click', () => {

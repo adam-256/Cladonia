@@ -125,7 +125,11 @@ Scrub the **history** bar to see the glade at any earlier epoch.
 The **field kit** (☰) sets deep time per snapshot, scanner light, scan
 density, frame or 360° pattern, dot size, depth shading, ghosts and
 time-lapse. It also has *Remember this world*, which saves the survey on
-your device so you can continue it later.
+your device so you can continue it later, and **export**, which saves the
+dots you are looking at as a binary PLY point cloud. Each vertex carries
+its position, natural colour, LiDAR intensity and the id of the sprite
+that left it, and Blender, MeshLab and CloudCompare all open it. The
+hosted page hands the PLY over inside a zip.
 
 ## On Android
 
@@ -171,7 +175,7 @@ src/
   sim/            fields (water, fog, minerals, light), genomes, the brain, the sprites
   ui/             camera, touch and mouse input, HUD and inspector
   store/          IndexedDB persistence
-  export.ts       binary PLY export of the dots you see
+  export.ts       binary PLY export of the dots you see (zipped for hosted pages)
 ```
 
 ## Credits
