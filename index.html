@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#050506">
+<meta name="description" content="Genius Loci — a LiDAR survey of a place whose spirits evolve under your gaze.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<title>Genius Loci</title>
+</head>
+<body>
+<div id="app">
+  <canvas id="view" aria-label="LiDAR point cloud of an evolving world"></canvas>
+
+  <div id="status" class="mono" aria-live="polite"></div>
+  <button id="menuBtn" class="icon-btn" aria-label="Settings">
+    <svg viewBox="0 0 24 24" width="22" height="22"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
+  </button>
+
+  <div id="toast" role="status"></div>
+  <div id="deep" class="mono"></div>
+
+  <div id="history" class="panel" hidden>
+    <button id="playBtn" class="icon-btn small" aria-label="Replay history">
+      <svg viewBox="0 0 24 24" width="18" height="18"><path d="M7 5l12 7-12 7z"/></svg>
+    </button>
+    <input id="epochRange" type="range" min="0" max="0" step="1" value="0" aria-label="Epoch">
+    <span id="epochLabel" class="mono"></span>
+  </div>
+
+  <div id="bottom">
+    <button id="paletteBtn" class="pill" aria-label="Colour mode">natural</button>
+    <button id="scanBtn" aria-label="Take a LiDAR snapshot">
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle class="ring-bg" cx="50" cy="50" r="44"/>
+        <circle id="scanRing" class="ring" cx="50" cy="50" r="44"/>
+        <circle class="core" cx="50" cy="50" r="30"/>
+        <g class="reticle"><path d="M50 30v9M50 61v9M30 50h9M61 50h9"/></g>
+      </svg>
+    </button>
+    <button id="historyBtn" class="pill" aria-label="History">history</button>
+  </div>
+
+  <aside id="inspector" class="panel sheet" hidden>
+    <div class="sheet-head">
+      <span id="inspSwatch" class="swatch"></span>
+      <h2 id="inspTitle">Sprite</h2>
+      <button id="inspClose" class="icon-btn small" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p id="inspSub" class="sub"></p>
+    <dl id="inspList" class="facts"></dl>
+    <div class="row">
+      <button id="inspFly" class="pill">fly to</button>
+      <button id="inspLineage" class="pill">show lineage</button>
+    </div>
+  </aside>
+
+  <aside id="sheet" class="panel sheet" hidden>
+    <div class="sheet-head">
+      <h2>Field kit</h2>
+      <button id="sheetClose" class="icon-btn small" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="setting">
+      <label>Deep time per snapshot</label>
+      <div class="seg" id="segDeep" data-key="deepTime">
+        <button data-v="0">0</button><button data-v="1">1</button><button data-v="3">3</button><button data-v="6">6</button><button data-v="12">12</button><button data-v="24">24</button>
+      </div>
+      <p class="hint">Epochs of evolution that pass before each scan reveals the world.</p>
+    </div>
+    <div class="setting">
+      <label>Scanner light</label>
+      <div class="seg" id="segLight" data-key="light">
+        <button data-v="0">observe</button><button data-v="1">warm</button><button data-v="2">blazing</button>
+      </div>
+      <p class="hint">Your scanner is a second sun. Light-eaters it strikes are fed; blazing light scorches the unprotected and favours pigment.</p>
+    </div>
+    <div class="setting">
+      <label>Scan density</label>
+      <div class="seg" id="segQuality" data-key="quality">
+        <button data-v="0">low</button><button data-v="1">medium</button><button data-v="2">high</button><button data-v="3">ultra</button>
+      </div>
+    </div>
+    <div class="setting">
+      <label>Scan pattern</label>
+      <div class="seg" id="segPattern" data-key="pattern">
+        <button data-v="0">frame</button><button data-v="1">360° sweep</button>
+      </div>
+    </div>
+    <div class="setting">
+      <label for="ptSize">Dot size</label>
+      <input id="ptSize" type="range" min="0.4" max="2.5" step="0.05">
+    </div>
+    <div class="setting">
+      <label for="edlStr">Depth shading</label>
+      <input id="edlStr" type="range" min="0" max="2.5" step="0.05">
+    </div>
+    <div class="setting toggles">
+      <label><input id="ghostTog" type="checkbox"> Show carved history as ghosts</label>
+      <label><input id="lapseTog" type="checkbox"> Time-lapse: scan from here every few seconds</label>
+      <label><input id="saveTog" type="checkbox"> Remember this world on this device</label>
+    </div>
+    <div class="setting">
+      <label for="seedIn">World seed</label>
+      <div class="row">
+        <input id="seedIn" type="number" inputmode="numeric" min="1" max="4294967295">
+        <button id="newWorld" class="pill">new world</button>
+      </div>
+    </div>
+    <div class="row wrap">
+      <button id="exportBtn" class="pill">export .ply</button>
+      <button id="resetView" class="pill">reset view</button>
+      <button id="aboutBtn" class="pill">about</button>
+    </div>
+    <p id="perf" class="hint mono"></p>
+  </aside>
+
+  <section id="intro" class="overlay">
+    <div class="intro-card">
+      <h1>Genius Loci</h1>
+      <p class="lede">The spirits of a place, surfacing as you look.</p>
+      <ul>
+        <li><b>Everything here is a spirit.</b> Cup-bearers that build, runoff that carves, mist that pools in hollows, crusts that bloom where water leaves minerals. Each holds its niche with its own strategy.</li>
+        <li><b>Sun, rain and your scanner are all rays.</b> What a ray strikes is what it feeds. Water routes downhill across the stone; fog drains into the cold places.</li>
+        <li><b>Explore, then scan again.</b> Deep time passes with each snapshot. Long-press any dot to meet the spirit that left it.</li>
+      </ul>
+      <div class="row">
+        <button id="beginBtn" class="cta">Begin the survey</button>
+        <button id="continueBtn" class="pill" hidden>continue saved world</button>
+      </div>
+      <p class="credit">After Walter Wink, who read the ancient powers as the inner spirit of every outward form. Inspired in part by Fraser Price's evolving neural-particle worlds, and by the sandstone glades of Petit Jean.</p>
+    </div>
+  </section>
+
+  <section id="about" class="overlay" hidden>
+    <div class="intro-card">
+      <h2>How this place works</h2>
+      <p><b>The place.</b> A sandstone glade: domes, joint-split plates, terraces, iron bands and weathering pits, with grain all the way down. The rock is the eldest spirit here; everything else is shaped by it and shapes it back.</p>
+      <p><b>Sprites.</b> After Walter Wink, every outward form has an inner spirit. Here a sprite is any process that holds a niche by continuing to happen. Its genome sets a verb (<i>build</i>, <i>carve</i> or <i>drift</i>), a diet (light, rain, runoff, minerals, fog, or a host), a gait toward opportunity, and a habit of spending: extend, entrench, seed, split or store. A tiny neural net weighs those choices each epoch.</p>
+      <p><b>Every flux is a ray.</b> Rain is a straight-down LiDAR scan, the sun a slanting one that walks across the sky, your scanner a third. What a ray strikes is what it feeds. Rain that reaches stone routes downhill into channels and ponds; fog gathers in cold hollows; carving frees minerals that runoff carries and drops.</p>
+      <p><b>Many ways to last.</b> Not only by copying: a sprite can entrench, split, merge with a neighbour and trade genes, live on a host as partner or parasite, go dormant, or re-form wherever its conditions recur. A gully reopens where the runoff returns. Dead carvers leave grooves the land remembers.</p>
+      <p><b>Names.</b> No sprite is named in advance. Its name is read from what it has become: <i>runoff channel</i>, <i>pooling mist</i>, <i>sun-fed cup-bearer</i>, <i>mineral crust</i>.</p>
+      <p><b>Coherence.</b> Each new scan carves away old dots its rays passed through, and retires dots a body has since grown past or worn away. Carved dots linger as ghosts in the history.</p>
+      <button id="aboutClose" class="cta">Back to the survey</button>
+    </div>
+  </section>
+
+  <div id="fatal" class="overlay" hidden><div class="intro-card"><h2>This device can't run the scanner</h2><p id="fatalMsg"></p></div></div>
+</div>
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>

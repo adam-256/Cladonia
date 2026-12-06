@@ -1,0 +1,21 @@
+{
+  "name": "genius-loci",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A LiDAR survey of a place whose spirits evolve under your gaze.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "build:single": "vite build --mode single && node scripts/inline.mjs",
+    "preview": "vite preview --host",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "node tests/e2e/run.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}
