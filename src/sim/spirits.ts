@@ -183,6 +183,7 @@ export interface SpiritConfig {
   carveCost: number;
   hazeCost: number;
   upkeepBuild: number;
+  upkeepBuildArea: number;
   upkeepCarve: number;
   upkeepHaze: number;
   tolerance: number;
@@ -199,15 +200,16 @@ export const DEFAULT_SPIRITS: SpiritConfig = {
   maxEntries: 12000,
   maxRelics: 2000,
   gain: 1,
-  growCost: 150,
+  growCost: 60,
   carveCost: 16,
   hazeCost: 1.2,
-  upkeepBuild: 14,
+  upkeepBuild: 1,
+  upkeepBuildArea: 0.15,
   upkeepCarve: 0.4,
-  upkeepHaze: 0.3,
+  upkeepHaze: 0.2,
   tolerance: 0.8,
   damageK: 0.6,
-  burnK: 0.9,
+  burnK: 0.4,
   pigmentCost: 0.08,
   decayEpochs: 6,
   recurRate: 1,
@@ -265,6 +267,18 @@ export class Spirits {
   /** How many carvers work each cell: they share its runoff. */
   private occ: Uint16Array = new Uint16Array(0);
   private stamp: Int32Array = new Int32Array(0);
+  /**
+   * Demand on each field resource (wet, runoff, minerals, fog) per cell: the
+   * area of every body drawing on it, weighted by how much it relies on it.
+   * Where demand exceeds the cell, its supply is divided.
+   */
+  private dem = new Float32Array(0);
+  private fpOff = new Int32Array(1);
+  private fpCell: number[] = [];
+  private fpA: number[] = [];
+  /** Living sprites and body elements by verb. */
+  aliveBy: [number, number, number] = [0, 0, 0];
+  entriesBy: [number, number, number] = [0, 0, 0];
 
   constructor(public seed: number, public f: Fields, cfg: Partial<SpiritConfig> = {}) {
     this.rng = new Rng(seed ^ 0x51ed270b);
@@ -284,9 +298,18 @@ export class Spirits {
   }
 
   get alive(): number {
-    let n = 0;
-    for (const s of this.sprites) if (s.alive) n++;
-    return n;
+    return this.aliveBy[0] + this.aliveBy[1] + this.aliveBy[2];
+  }
+
+  private recount() {
+    this.aliveBy = [0, 0, 0];
+    for (const s of this.sprites) if (s.alive) this.aliveBy[s.t.verb]++;
+  }
+
+  /** Room for one more of this verb: no kind may take more than its share of the world. */
+  private room(verb: Verb): boolean {
+    const cap = this.cfg.maxSprites;
+    return this.alive < cap && this.aliveBy[verb] < cap * 0.6;
   }
 
   /** Total body elements (GPU entries) in the world. */
@@ -356,6 +379,7 @@ export class Spirits {
       volume: 0,
     };
     if (!s.founder) s.founder = s.id;
+    this.aliveBy[t.verb]++;
     this.sprites.push(s);
     this.byId.set(s.id, s);
     this.embody(s);
@@ -397,6 +421,7 @@ export class Spirits {
   private addBlob(s: Sprite, b: Blob) {
     s.blobs.push(b);
     this.entries++;
+    this.entriesBy[s.t.verb]++;
     if (b.kind === BLOB.SEG || b.kind === BLOB.FLOURISH) {
       const c = b.kind === BLOB.FLOURISH ? b.a : scale(add(b.a, b.b), 0.5);
       this.solidRefs.push([s, b]);
@@ -417,7 +442,9 @@ export class Spirits {
     this.solidRefs = [];
     this.carveRefs = [];
     this.hazeRefs = [];
+    this.entriesBy = [0, 0, 0];
     for (const s of this.sprites) {
+      this.entriesBy[s.t.verb] += s.blobs.length;
       for (const b of s.blobs) {
         if (b.kind === BLOB.SEG || b.kind === BLOB.FLOURISH) {
           const c = b.kind === BLOB.FLOURISH ? b.a : scale(add(b.a, b.b), 0.5);
@@ -518,7 +545,9 @@ export class Spirits {
     const sm = inp.samples;
     for (let i = 0; i < sm.n; i++) sh.insert(i, sm.pos[i * 3], sm.pos[i * 3 + 1], sm.pos[i * 3 + 2]);
 
+    this.recount();
     this.countOccupancy();
+    this.buildFootprints();
     for (let i = 0; i < n; i++) {
       const s = this.sprites[i];
       if (!s.alive) {
@@ -589,31 +618,100 @@ export class Spirits {
     s.volume = vol;
   }
 
-  /** Sense the field where the sprite does its work. */
-  private sense(s: Sprite) {
-    const f = this.f;
-    let w = 0, pw = 0, mi = 0, fo = 0, n = 0;
-    const carver = s.t.verb === VERB.CARVE;
-    const take = (x: number, z: number) => {
-      const c = cellOf(f, x, z);
-      if (c < 0) return;
-      w += f.wet[c];
-      pw += carver ? f.power[c] / Math.max(1, this.occ[c]) : f.power[c];
-      mi += f.mineral[c];
-      fo += f.fog[c];
-      n++;
-    };
-    const prim = s.t.verb === VERB.BUILD ? BLOB.SEG : s.t.verb === VERB.CARVE ? BLOB.CARVE : BLOB.PUFF;
-    if (s.t.verb === VERB.BUILD) take(s.anchor[0], s.anchor[2]);
-    const bl = s.blobs;
-    const stride = Math.max(1, Math.floor(bl.length / 8));
-    for (let k = bl.length - 1; k >= 0; k -= stride) {
-      const b = bl[k];
-      if (b.kind === prim || b.kind === BLOB.FLOURISH) take(b.b[0], b.b[2]);
+  /** Spread a body element's area over the cells beneath it. */
+  private splat(x: number, z: number, R: number, area: number) {
+    const f = this.f, n = f.n;
+    const ci = Math.floor((x - f.x0) / f.cell), cj = Math.floor((z - f.z0) / f.cell);
+    const rc = Math.min(6, Math.floor(R / f.cell));
+    if (rc <= 0) {
+      if (ci >= 0 && cj >= 0 && ci < n && cj < n) {
+        this.fpCell.push(cj * n + ci);
+        this.fpA.push(area);
+      }
+      return;
     }
-    if (!n) take(s.anchor[0], s.anchor[2]);
-    n = Math.max(1, n);
-    return { wet: w / n, power: pw / n, mineral: mi / n, fog: fo / n };
+    const start = this.fpCell.length;
+    const r2 = rc * rc + rc;
+    for (let dj = -rc; dj <= rc; dj++)
+      for (let di = -rc; di <= rc; di++) {
+        if (di * di + dj * dj > r2) continue;
+        const ii = ci + di, jj = cj + dj;
+        if (ii < 0 || jj < 0 || ii >= n || jj >= n) continue;
+        this.fpCell.push(jj * n + ii);
+        this.fpA.push(0);
+      }
+    const k = this.fpCell.length - start;
+    for (let j = start; j < this.fpCell.length; j++) this.fpA[j] = area / k;
+  }
+
+  /**
+   * Where each sprite draws on the field, and how hard: the area of its
+   * working elements over each cell. Their sum per cell, weighted by diet,
+   * is the demand that a cell's supply is divided by.
+   */
+  private buildFootprints() {
+    const f = this.f, N = f.n * f.n, S = this.sprites.length;
+    if (this.dem.length !== 5 * N) this.dem = new Float32Array(5 * N);
+    this.dem.fill(0);
+    this.fpOff = new Int32Array(S + 1);
+    this.fpCell = [];
+    this.fpA = [];
+    const dem = this.dem;
+    for (let i = 0; i < S; i++) {
+      this.fpOff[i] = this.fpCell.length;
+      const s = this.sprites[i];
+      if (!s.alive || s.dormant) continue;
+      const t = s.t;
+      for (const b of s.blobs) {
+        if (b.kind === BLOB.FLOURISH) {
+          this.splat(b.a[0], b.a[2], b.s * 0.4, t.flourish.aRel * b.s * b.s);
+        } else if (b.kind === BLOB.PUFF) {
+          if (t.verb === VERB.HAZE) this.splat(b.a[0], b.a[2], b.ra, Math.PI * b.ra * b.ra);
+        } else {
+          const L = len(sub(b.b, b.a));
+          const R = Math.max(b.ra, b.rb) + L * 0.5;
+          const mx = (b.a[0] + b.b[0]) * 0.5, mz = (b.a[2] + b.b[2]) * 0.5;
+          if (b.kind === BLOB.SEG && t.verb === VERB.BUILD) this.splat(mx, mz, R, Math.PI * (b.ra + b.rb) * L + 2 * Math.PI * b.rb * b.rb);
+          else if (b.kind === BLOB.CARVE && t.verb === VERB.CARVE) this.splat(mx, mz, R, Math.PI * b.rb * L + 2 * Math.PI * b.rb * b.rb);
+        }
+      }
+      const dw = t.diet[DIET.RAIN], dp = t.diet[DIET.FLOW], dm = t.diet[DIET.MINERAL], df = t.diet[DIET.FOG];
+      const dl = t.verb === VERB.CARVE ? t.diet[DIET.LIGHT] : 0;
+      for (let j = this.fpOff[i]; j < this.fpCell.length; j++) {
+        const c = this.fpCell[j], a = this.fpA[j];
+        dem[c] += dw * a;
+        dem[N + c] += dp * a;
+        dem[2 * N + c] += dm * a;
+        dem[3 * N + c] += df * a;
+        dem[4 * N + c] += dl * a;
+      }
+    }
+    this.fpOff[S] = this.fpCell.length;
+  }
+
+  /** Sense the field where the sprite does its work, after sharing it with everyone else there. */
+  private sense(s: Sprite, i: number) {
+    const f = this.f, N = f.n * f.n, cellA = f.cell * f.cell, dem = this.dem;
+    const carver = s.t.verb === VERB.CARVE;
+    let w = 0, pw = 0, mi = 0, fo = 0, li = 0, at = 0;
+    const j0 = this.fpOff[i] ?? 0, j1 = this.fpOff[i + 1] ?? 0;
+    const share = (d: number) => (d > cellA ? cellA / d : 1);
+    for (let j = j0; j < j1; j++) {
+      const c = this.fpCell[j], a = this.fpA[j];
+      w += a * f.wet[c] * share(dem[c]);
+      pw += a * (carver ? f.power[c] / Math.max(1, this.occ[c]) : f.power[c]) * share(dem[N + c]);
+      mi += a * f.mineral[c] * share(dem[2 * N + c]);
+      fo += a * f.fog[c] * share(dem[3 * N + c]);
+      li += a * f.lit[c] * share(dem[4 * N + c]);
+      at += a;
+    }
+    if (at <= 0) {
+      // A newcomer with no footprint yet tastes the cell it was born in.
+      const c = cellOf(f, s.anchor[0], s.anchor[2]);
+      if (c < 0) return { wet: 0, power: 0, mineral: 0, fog: 0, lit: 0 };
+      return { wet: f.wet[c], power: carver ? f.power[c] / Math.max(1, this.occ[c]) : f.power[c], mineral: f.mineral[c], fog: f.fog[c], lit: f.lit[c] };
+    }
+    return { wet: w / at, power: pw / at, mineral: mi / at, fog: fo / at, lit: li / at };
   }
 
   private live(s: Sprite, i: number, inp: StepInput, sh: SpatialHash) {
@@ -621,11 +719,13 @@ export class Spirits {
     const t = s.t;
     this.measure(s);
     const area = s.area;
-    const site = this.sense(s);
+    const site = this.sense(s, i);
 
+    // Light arrives as discrete rays, so a small body's catch is noisy from
+    // epoch to epoch. What it lives (and burns) on is the running average.
     const raw = inp.light[i] || 0;
-    const absorbed = raw * (1 - s.pigment);
-    const lpa = absorbed / area;
+    const lpaNow = (raw * (1 - s.pigment)) / area;
+    const lpa = s.age > 0 ? 0.55 * s.lpa + 0.45 * lpaNow : lpaNow;
     const caught = ((inp.caught[i] || 0) * f.rain * f.cell * f.cell) / area;
 
     // Host relations: parasites drain, partners share.
@@ -637,26 +737,37 @@ export class Spirits {
       hostRho = drain / area;
     }
     const rho = s.rho;
-    rho[DIET.LIGHT] = lpa;
+    // Carvers take no rays themselves: sun-split stone feeds on the heat of
+    // the sunlight that reaches it (thermal cycling), shared like any field.
+    rho[DIET.LIGHT] = t.verb === VERB.CARVE ? 0.5 * site.lit : lpa;
     rho[DIET.RAIN] = site.wet + 2 * caught + (host && host.alive && t.mutual > 0 ? 0.3 * t.mutual : 0);
     rho[DIET.FLOW] = site.power;
     rho[DIET.MINERAL] = site.mineral;
     rho[DIET.FOG] = site.fog;
     rho[DIET.HOST] = hostRho;
-    let lq = 0;
-    for (let k = 0; k < 6; k++) lq += t.diet[k] * Math.log(RHO_GAIN[k] * rho[k] + 0.01);
-    let income = area * Math.exp(lq) * cfg.gain;
+    // Sources substitute for one another: a sprite lives on a weighted mix,
+    // so a specialist thrives where its source is rich and a generalist
+    // rides out the seasons. (Missing one source starves no one.)
+    let per = 0;
+    for (let k = 0; k < 6; k++) per += t.diet[k] * RHO_GAIN[k] * rho[k];
+    // Mist cannot photosynthesise: sunlight lifts it only as weak thermals.
+    if (t.verb === VERB.HAZE) per -= t.diet[DIET.LIGHT] * (RHO_GAIN[DIET.LIGHT] - 0.5) * rho[DIET.LIGHT];
+    let income = area * per * cfg.gain;
 
     let damage = 0, upkeep = 0;
     if (t.verb === VERB.BUILD) {
-      const over = Math.max(0, lpa - cfg.tolerance);
+      // Stone-like bodies: the living skin costs, the mineral bulk barely does.
+      const over = Math.max(0, Math.min(lpa, 3) - cfg.tolerance);
       damage = cfg.damageK * area * over * over;
-      upkeep = cfg.upkeepBuild * s.volume + 0.0005;
+      upkeep = cfg.upkeepBuildArea * area + cfg.upkeepBuild * s.volume + 1e-5;
     } else if (t.verb === VERB.CARVE) {
-      upkeep = cfg.upkeepCarve * area + 0.0005;
+      upkeep = cfg.upkeepCarve * area + 1e-5;
     } else {
-      damage = cfg.burnK * raw;
-      upkeep = cfg.upkeepHaze * s.volume + 0.0005;
+      // Mist must be resupplied over its whole extent, more so the denser it is.
+      let load = 0;
+      for (const b of s.blobs) if (b.kind === BLOB.PUFF) load += Math.PI * b.ra * b.ra * (0.3 + b.s);
+      damage = cfg.burnK * Math.min(lpa, 3) * area;
+      upkeep = cfg.upkeepHaze * load + 1e-5;
     }
     const pigCost = cfg.pigmentCost * s.pigment * area;
 
@@ -770,7 +881,7 @@ export class Spirits {
   /** Spend energy laying new body elements at the tips. Returns what was not spent. */
   extend(s: Sprite, e: number, free: number): number {
     if (!s.alive) return e;
-    const full = this.entries >= this.cfg.maxEntries || s.blobs.length >= this.maxBlobs(s);
+    const full = this.entries >= this.cfg.maxEntries || this.entriesBy[s.t.verb] >= this.cfg.maxEntries * 0.6 || s.blobs.length >= this.maxBlobs(s);
     if (full) return e;
     if (s.t.verb === VERB.BUILD) return this.extendBuild(s, e, free);
     if (s.t.verb === VERB.CARVE) return this.extendCarve(s, e, free);
@@ -895,6 +1006,9 @@ export class Spirits {
             t.gait[GAIT.WANDER] * rng.next() +
             0.4 * dot(dv, tip.dir);
           if (this.ownsCellNear(s, nb)) sc -= 2;
+          // Crusts and bodies armour the stone: water works around them.
+          const [nx, nz] = cellCenter(f, nb);
+          if (this.nearSolid([nx, f.H[nb], nz], Math.max(t.r, f.cell * 0.5))) sc -= 4;
           if (sc > bs) {
             bs = sc;
             best = nb;
@@ -916,6 +1030,10 @@ export class Spirits {
       if (other) {
         if (this.contact(s, other)) continue;
         s.tips.splice(s.tips.indexOf(tip), 1); // a confluence: this tip ends here
+        continue;
+      }
+      if (this.nearSolid(b, r1 * 0.9)) {
+        s.tips.splice(s.tips.indexOf(tip), 1); // armoured rock: this tip stalls
         continue;
       }
       this.addBlob(s, { kind: BLOB.CARVE, a: tip.pos, b, ra: tip.r, rb: r1, born: this.epoch, s: gy - 2.5 * t.r, q: null });
@@ -1063,7 +1181,7 @@ export class Spirits {
       }
     }
     let made = 0;
-    while (s.seedPool >= cost && made < 4 && this.alive < cfg.maxSprites) {
+    while (s.seedPool >= cost && made < 4 && this.room(t.verb)) {
       s.seedPool -= cost;
       made++;
       const child = t.verb === VERB.BUILD ? this.sporeBuild(s, sh, samples, cost * 0.8) : this.sporeField(s, cost * 0.8);
@@ -1162,7 +1280,7 @@ export class Spirits {
   private trySplit(s: Sprite) {
     const t = s.t;
     const need = 0.3 * s.energy + s.upkeep * 2 + 0.02;
-    if (s.splitPool < need || this.alive >= this.cfg.maxSprites) return;
+    if (s.splitPool < need || !this.room(t.verb)) return;
     const canTips = s.tips.length >= 2;
     const canBlobs = t.verb === VERB.HAZE && s.blobs.length >= 4;
     if (!canTips && !canBlobs) return;
@@ -1222,12 +1340,17 @@ export class Spirits {
   private write(s: Sprite) {
     const t = s.t, f = this.f;
     if (t.verb === VERB.HAZE) {
+      // Mass balance: mist that eats fog condenses it into dew below;
+      // drizzle that eats wet stone evaporates it into fog.
+      const eatFog = t.diet[DIET.FOG], eatWet = t.diet[DIET.RAIN];
       for (const b of s.blobs) {
         if (b.kind !== BLOB.PUFF) continue;
         const c = cellOf(f, b.a[0], b.a[2]);
         if (c < 0) continue;
-        f.dew[c] += 0.12 * b.s;
-        f.fogSink[c] += 0.05 * t.diet[DIET.FOG] * b.s;
+        const take = 0.06 * b.s * Math.min(1, b.ra / f.cell);
+        f.fogSink[c] += take * eatFog;
+        f.dew[c] += take * eatFog * 0.8 - take * eatWet * 0.9;
+        f.fogSink[c] -= take * eatWet * 0.6;
       }
       return;
     }
@@ -1265,6 +1388,7 @@ export class Spirits {
     s.dormant = false;
     s.deadAge = 0;
     s.cause = cause;
+    this.aliveBy[s.t.verb]--;
     s.pigment = 0;
     this.ev.deaths++;
     this.archive.set(s.id, {
@@ -1312,11 +1436,28 @@ export class Spirits {
     if (c >= 0 && s.t.verb === VERB.BUILD) this.f.mineralIn[c] += s.volume * 4;
   }
 
+  /**
+   * When the world is full, the most numerous kind gives way first, and
+   * within it the least viable: one runaway kind cannot erase the others.
+   */
   private limitPopulation() {
-    const alive = this.sprites.filter((s) => s.alive);
-    if (alive.length <= this.cfg.maxSprites) return;
-    alive.sort((a, b) => a.energy + a.integrity * 0.1 - (b.energy + b.integrity * 0.1));
-    for (let k = 0; k < alive.length - this.cfg.maxSprites; k++) this.kill(alive[k], 'crowded out');
+    const cap = this.cfg.maxSprites;
+    this.recount();
+    let excess = this.alive - cap;
+    if (excess <= 0) return;
+    const by: Sprite[][] = [[], [], []];
+    for (const s of this.sprites) if (s.alive) by[s.t.verb].push(s);
+    const vigor = (s: Sprite) => (s.income + 1e-5) / (s.upkeep + s.damage + 1e-5) + 0.2 * s.integrity;
+    for (const g of by) g.sort((a, b) => vigor(a) - vigor(b));
+    const at = [0, 0, 0];
+    while (excess > 0) {
+      let v = 0;
+      for (let k = 1; k < 3; k++) if (by[k].length - at[k] > by[v].length - at[v]) v = k;
+      const s = by[v][at[v]++];
+      if (!s) break;
+      this.kill(s, 'crowded out');
+      excess--;
+    }
   }
 
   private decay() {
@@ -1376,11 +1517,11 @@ export class Spirits {
       } else if (f.ground[c] && f.pond[c] > 0.03 && made[1] < quota[1]) {
         verb = 1;
         diet = DIET.RAIN;
-      } else if (f.fog[c] > 0.3 && f.lit[c] < 0.6 && made[2] < quota[2]) {
+      } else if (f.fog[c] > 0.2 && f.lit[c] < 0.8 && made[2] < quota[2]) {
         verb = 2;
         diet = DIET.FOG;
       }
-      if (verb < 0) continue;
+      if (verb < 0 || !this.room(verb as Verb)) continue;
       if (verb === 1 && this.nearCarve(p, spacing) !== undefined) continue;
       if (verb === 2 && this.nearHaze(add(p, [0, 0.5, 0]), 1.0)) continue;
       if (!rng.chance(0.5)) continue;
@@ -1389,7 +1530,7 @@ export class Spirits {
     }
     // Immigrants: spores blown in from beyond the glade land on lit rock.
     if (sm.n && rng.chance(cfg.immigration)) {
-      for (let k = 0; k < 6 && made[0] < quota[0]; k++) {
+      for (let k = 0; k < 6 && made[0] < quota[0] && this.room(0); k++) {
         const i = rng.int(sm.n);
         if (sm.host[i] >= 0) continue;
         const p: Vec3 = [sm.pos[i * 3], sm.pos[i * 3 + 1], sm.pos[i * 3 + 2]];

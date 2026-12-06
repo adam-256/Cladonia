@@ -356,7 +356,8 @@ export function updateFields(f: Fields) {
   blur(f, fog);
   for (let c = 0; c < N; c++) fog[c] = clamp(fog[c], 0, 1);
 
-  for (let c = 0; c < N; c++) mineral[c] = mineral[c] * 0.93 + f.mineralIn[c] + 0.0015 * wet[c];
+  // Wet-dry cycling weathers salts and iron out of the stone, most where sun dries it.
+  for (let c = 0; c < N; c++) mineral[c] = mineral[c] * 0.93 + f.mineralIn[c] + 0.004 * wet[c] * (1 + 2 * lit[c]);
   for (let k = N - 1; k >= 0; k--) {
     const c = order[k];
     const r = rcv[c];

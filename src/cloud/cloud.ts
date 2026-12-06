@@ -1,6 +1,6 @@
 import type { GL, Program } from '../gl/glutil';
 import type { ChunkData } from '../scan/decode';
-import { NEVER } from '../scan/decode';
+import { carvedAt, NEVER } from '../scan/decode';
 import type { Carvable, ScanGeom } from '../scan/carve';
 import type { Vec3 } from '../math';
 
@@ -214,7 +214,7 @@ export class Cloud {
       if (perp - c.radius > (Math.abs(tc) + c.radius) * tolA * 2 + 1e-9) continue;
       const ox = c.origin[0] - ro[0], oy = c.origin[1] - ro[1], oz = c.origin[2] - ro[2];
       for (let i = 0; i < c.n; i++) {
-        if (c.carved[i] <= viewEpoch) continue;
+        if (carvedAt(c.carved[i]) <= viewEpoch) continue;
         const vx = ox + c.pos[i * 3], vy = oy + c.pos[i * 3 + 1], vz = oz + c.pos[i * 3 + 2];
         const t = vx * rd[0] + vy * rd[1] + vz * rd[2];
         if (t <= 0 || (best && t >= best.depth)) continue;

@@ -1,5 +1,5 @@
 import type { Vec3 } from '../math';
-import { NEVER, RayMap } from './decode';
+import { NEVER, RESOLVED, RayMap } from './decode';
 
 /** Geometry of a scan, enough to project any world point into its rays. */
 export interface ScanGeom {
@@ -50,9 +50,10 @@ export function projectToRays(g: ScanGeom, vx: number, vy: number, vz: number): 
 /**
  * Free-space carving. Any old point that the new scan's rays passed straight
  * through no longer exists: it is marked carved at `epoch` (kept as a ghost
- * for history). A point on the same organism that the organism has since
- * grown past is retired the same way. Old points finer than the new beam
- * are left alone — a coarse look cannot overrule a close one.
+ * for history). A point on the same sprite that the sprite has since grown
+ * past is retired the same way, and so is a coarse point on a surface a much
+ * finer scan has now resolved. Old points finer than the new beam are left
+ * alone: a coarse look cannot overrule a close one.
  */
 export function carveChunk(c: Carvable, g: ScanGeom, rays: RayMap, epoch: number, start = 0, end = c.n): number {
   const ox = c.origin[0] - g.origin[0], oy = c.origin[1] - g.origin[1], oz = c.origin[2] - g.origin[2];
@@ -83,6 +84,17 @@ export function carveChunk(c: Carvable, g: ScanGeom, rays: RayMap, epoch: number
       c.carved[i] = epoch;
       carvedCount++;
       continue;
+    }
+    // Resolved: a much finer look confirms the surface where a coarse dot
+    // sat. The fine dots now stand for it, so the coarse one retires.
+    if (newFoot < oldFoot * 0.5 && rays.hit[a] && rays.hit[b] && rays.hit[e] && rays.hit[f]) {
+      const tol = 1.5 * oldFoot + 2.5 * newFoot;
+      const maxT = Math.max(rays.tEnd[a], rays.tEnd[b], rays.tEnd[e], rays.tEnd[f]);
+      if (Math.abs(minT - d) < tol && Math.abs(maxT - d) < tol) {
+        c.carved[i] = epoch | RESOLVED;
+        carvedCount++;
+        continue;
+      }
     }
     // Superseded: the same body now intercepts this ray in front of the old dot.
     const id = c.org[i];

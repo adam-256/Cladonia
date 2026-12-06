@@ -84,7 +84,17 @@ export class Renderer {
     gl.disable(gl.BLEND);
     cloud.draw(this.pts, v, false);
 
-    // 2. eye-dome lighting to the screen
+    // 2. history ghosts: added where free space is now, never through stone
+    if (this.ghosts) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.depthMask(false);
+      cloud.draw(this.pts, v, true);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+
+    // 3. eye-dome lighting to the screen
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.w, this.h);
     gl.disable(gl.DEPTH_TEST);
@@ -96,7 +106,7 @@ export class Renderer {
     e.i1('uColor', 0);
     e.i1('uDepth', 1);
     e.f2('uTexel', 1 / this.w, 1 / this.h);
-    e.f1('uStrength', 120 * this.edlStrength);
+    e.f1('uStrength', 45 * this.edlStrength);
     e.f1('uRadius', 1.4 * dpr);
     e.f1('uLogF', v.logF);
     e.f3('uBg0', 0.035, 0.036, 0.045);
@@ -105,11 +115,10 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
 
-    // 3. additive overlays: history ghosts and laser streaks
+    // 4. laser streaks, additive
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.depthMask(false);
-    if (this.ghosts) cloud.draw(this.pts, v, true);
     const s = this.streaks;
     if (s) {
       const age = (v.now - s.born) / 1000;

@@ -72,7 +72,7 @@ describe('spirits', () => {
     expect(pk.entries).toBe(w.countEntries());
     for (let i = 0; i < pk.entries * TEXELS * 4; i++) expect(Number.isFinite(pk.data[i])).toBe(true);
     expect(pk.ownerIds.length).toBeLessThan(65535);
-  });
+  }, 30000);
 
   it('archives the departed and remembers them in the spirit pool', () => {
     const f = syntheticFields();

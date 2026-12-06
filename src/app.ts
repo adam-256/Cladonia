@@ -39,7 +39,8 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 export const PALETTES = ['natural', 'lineage', 'epoch', 'intensity', 'height'];
-const LAMP = [0, 1.2, 4.5];
+/** Your lamp's irradiance at the point you orbit, against a sun of about 1. */
+const LAMP = [0, 0.5, 2.2];
 const QUALITY_RAYS = [60_000, 130_000, 260_000, 520_000];
 
 export interface AppHooks {
@@ -155,10 +156,10 @@ export class App {
     this.world.seedPrimordial(samples, this.opts.tiny ? 90 : 260);
     this.uploadField();
     const y = sampleField(f, f.H, 0, 0);
-    this.cam.target = [0, y + 0.5, 0];
-    this.cam.dist = 26;
+    this.cam.target = [0, y + 0.3, 0];
+    this.cam.dist = 15;
     this.cam.yaw = 0.6;
-    this.cam.pitch = 0.62;
+    this.cam.pitch = 0.5;
     this.lastStats = this.world.stats();
     this.hooks.onStats(this.lastStats);
   }
@@ -176,7 +177,7 @@ export class App {
     const up = cross(back, right);
     const ext = f.n * f.cell;
     const half = ext * 0.5 * Math.SQRT2 * 1.02;
-    const res = this.opts.tiny ? 72 : 200;
+    const res = this.opts.tiny ? 72 : 300;
     const spacing = (2 * half) / res;
     const centre: Vec3 = [f.x0 + ext / 2, 1.5, f.z0 + ext / 2];
     return {
@@ -203,7 +204,7 @@ export class App {
   lampSpec(): { spec: ScanSpec; energyPerRay: number } {
     const cam = this.cam;
     const th = cam.tanHalf(), asp = cam.aspect;
-    const h = this.opts.tiny ? 32 : 96;
+    const h = this.opts.tiny ? 32 : 128;
     const w = Math.max(8, Math.round(h * asp));
     const I = LAMP[this.settings.light] ?? 0;
     return {

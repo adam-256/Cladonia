@@ -415,22 +415,32 @@ vec3 sceneNormal(vec3 p, float fp) {
 // Rock wears the field: wet ground darkens, runoff leaves varnish streaks on
 // steep faces, minerals settle as pale and rusty crusts, moss takes the wet shade.
 vec3 rockColor(vec3 p, vec3 n, RockI ri, vec4 fld, float carved) {
-  float nv = vnoise3(p * 1.7);
-  vec3 c = mix(vec3(0.20, 0.15, 0.12), vec3(0.31, 0.18, 0.13), smoothstep(0.3, 0.8, nv));
-  c = mix(c, vec3(0.43, 0.42, 0.40), smoothstep(0.55, 0.9, vnoise3(p * 0.6 + 3.1)) * 0.55);
-  c = mix(c, vec3(0.56, 0.44, 0.33), clamp(ri.crack * 0.45 + ri.pit * 0.3 + ri.ring * 6.0, 0.0, 0.7));
-  c = mix(c, vec3(0.64, 0.31, 0.15), ri.band * 0.6);
   float up = smoothstep(0.1, 0.6, n.y);
-  float rind = smoothstep(0.5, 0.6, vnoise3(p * 2.3) * 0.65 + vnoise3(p * 7.1) * 0.35) * up * (1.0 - ri.crack);
-  c = mix(c, vec3(0.66, 0.66, 0.60), rind * 0.4);
+  // Sandstone: pale tan-grey, warmer where iron has leached through.
+  float nv = vnoise3(p * 1.7);
+  vec3 c = mix(vec3(0.52, 0.48, 0.41), vec3(0.60, 0.49, 0.37), smoothstep(0.3, 0.8, nv));
+  c = mix(c, vec3(0.66, 0.65, 0.61), smoothstep(0.55, 0.9, vnoise3(p * 0.6 + 3.1)) * 0.5);
+  // Joints, pits and ring-cups expose fresher, warmer stone.
+  c = mix(c, vec3(0.70, 0.55, 0.40), clamp(ri.crack * 0.45 + ri.pit * 0.3 + ri.ring * 6.0, 0.0, 0.7));
+  // Iron bands (Liesegang rings) in rust.
+  c = mix(c, vec3(0.66, 0.33, 0.15), ri.band * 0.65);
+  // Black lichen rosettes on the open faces.
+  float lich = smoothstep(0.5, 0.7, vnoise3(p * 0.9 + 7.3) * 0.65 + vnoise3(p * 5.3) * 0.35) * up * (1.0 - ri.crack);
+  c = mix(c, vec3(0.12, 0.115, 0.105), lich * 0.8);
+  // Pale weathering rind.
+  float rind = smoothstep(0.55, 0.65, vnoise3(p * 2.3) * 0.65 + vnoise3(p * 7.1) * 0.35) * up * (1.0 - ri.crack);
+  c = mix(c, vec3(0.78, 0.77, 0.72), rind * 0.35);
+  // Desert-varnish streaks where water runs down steep faces.
   float steep = 1.0 - smoothstep(0.5, 0.9, n.y);
   float streak = smoothstep(0.35, 0.7, vnoise3(p * vec3(7.0, 0.6, 7.0)));
-  c = mix(c, vec3(0.08, 0.065, 0.055), clamp(fld.z * steep * 1.5, 0.0, 0.8) * streak);
-  vec3 crust = mix(vec3(0.86, 0.84, 0.78), vec3(0.62, 0.32, 0.16), smoothstep(0.3, 0.7, vnoise3(p * 3.0 + 5.0)));
+  c = mix(c, vec3(0.10, 0.08, 0.065), clamp(fld.z * steep * 1.5, 0.0, 0.8) * streak);
+  // Mineral crusts where runoff left salts and iron.
+  vec3 crust = mix(vec3(0.90, 0.88, 0.82), vec3(0.70, 0.36, 0.17), smoothstep(0.3, 0.7, vnoise3(p * 3.0 + 5.0)));
   c = mix(c, crust, clamp(fld.y * 0.9 - 0.05, 0.0, 0.75) * up);
+  // Moss where water lingers out of the full sun.
   float wet = clamp(ri.crack * 0.5 + ri.pit * 0.6 + fld.x * 0.8 + carved * 0.25, 0.0, 1.0);
-  c = mix(c, vec3(0.16, 0.27, 0.07), wet * (1.0 - 0.6 * fld.w) * smoothstep(0.4, 0.75, vnoise3(p * 4.0)) * 0.9);
-  return c * (1.0 - 0.3 * wet);
+  c = mix(c, vec3(0.20, 0.33, 0.09), wet * (1.0 - 0.6 * fld.w) * smoothstep(0.4, 0.75, vnoise3(p * 4.0)) * 0.9);
+  return c * (1.0 - 0.28 * wet);
 }
 `;
 
@@ -565,6 +575,8 @@ void main() {
     refl = clamp(t6.a + 0.35, 0.0, 1.0);
     scaleM = oh.scale;
   }
+  // Natural colour carries the soft light of an open sky, as a photo-coloured survey does.
+  col *= 0.66 + 0.34 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
   float cosI = abs(dot(n, rd));
   float inten = refl * (0.25 + 0.75 * cosI) * range;
   uint idw = uint(owner + 1) | (part << 16) | (level << 20) | (1u << 24) | (dead << 25);
@@ -621,8 +633,10 @@ vec3 turbo(float x) {
 void hide() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vCol = vec4(0.0); vFlash = 0.0; }
 
 void main() {
-  bool carved = float(aCarved) <= uViewEpoch;
+  bool carved = float(aCarved & 0x7fffu) <= uViewEpoch;
   if (uEpoch > uViewEpoch || (uGhost == 1) != carved) { hide(); return; }
+  // Re-measured by a finer look: replaced, not lost. No ghost.
+  if (uGhost == 1 && (aCarved & 0x8000u) != 0u) { hide(); return; }
   float reveal = float(gl_VertexID) / max(uCount, 1.0) * uSweep;
   float age = uFresh - reveal;
   if (age < 0.0) { hide(); return; }
@@ -630,31 +644,36 @@ void main() {
   float w = -v.z;
   if (w <= uNearS * 1e-3) { hide(); return; }
   float scanDist = length(aPos);
-  float foot = max(scanDist * uAlpha, uFoot0) * 1.25;
+  float foot = max(scanDist * uAlpha, uFoot0) * 1.4;
   float px = foot * uPxPerUnit / w * uPtScale;
-  gl_PointSize = clamp(px, uMinPx, uMaxPx);
+  gl_PointSize = clamp(uGhost == 1 ? px * 0.6 : px, uMinPx, uMaxPx);
   gl_Position = vec4(v.x * uFocal.x, v.y * uFocal.y, (log2(1.0 + w / uNearS) * uLogF - 1.0) * w, w);
 
   int part = int(aLin.a * 255.0 + 0.5) & 7;
-  if (part == 7) gl_PointSize = clamp(px * 0.6, uMinPx, uMaxPx);
+  // Fog is weather: its echoes belong to the epoch they were heard in.
+  if (part == 7 && (uGhost == 1 || uEpoch < uViewEpoch)) { hide(); return; }
+  // Fog returns are faint, sparse echoes: small and dim.
+  if (part == 7) gl_PointSize = clamp(px * 0.4, uMinPx, uMaxPx * 0.5);
   vec3 c;
   if (uPalette == 0) c = aNat.rgb;
   else if (uPalette == 1) c = aLin.rgb;
   else if (uPalette == 2) c = turbo(0.08 + 0.84 * uEpoch / max(uMaxEpoch, 1.0)) * (0.55 + 0.6 * aNat.a);
   else if (uPalette == 3) c = mix(vec3(0.02, 0.03, 0.08), vec3(0.85, 0.95, 1.0), pow(aNat.a, 0.7));
   else c = turbo(fract((aPos.y + uOriginY) / 6.0 + 0.5) * 0.9 + 0.05);
+  if (part == 7) c = mix(c, vec3(0.55, 0.65, 0.8), 0.35) * 0.55;
   float flash = exp(-age * 3.0);
   vFlash = flash;
   c = mix(c, vec3(1.0, 0.92, 0.85), flash * 0.75);
   if (uGhost == 1) {
     float g = dot(c, vec3(0.3, 0.5, 0.2));
-    c = mix(vec3(g), vec3(0.35, 0.55, 0.9), 0.5) * 0.35;
+    c = mix(vec3(g), vec3(0.35, 0.55, 0.9), 0.5) * 0.16;
   }
   vCol = vec4(c, 1.0);
 }`;
 
 export const POINTS_FS = /* glsl */ `#version 300 es
 precision highp float;
+precision highp int;
 in vec4 vCol;
 in float vFlash;
 uniform int uGhost;
@@ -674,6 +693,7 @@ void main() {
 // (in log depth). Gives point clouds solid form without normals.
 export const EDL_FS = /* glsl */ `#version 300 es
 precision highp float;
+precision highp int;
 in vec2 vUv;
 uniform sampler2D uColor;
 uniform sampler2D uDepth;
@@ -691,8 +711,8 @@ void main() {
   float d = texture(uDepth, vUv).r;
   vec2 q = vUv - 0.5;
   vec3 bg = mix(uBg0, uBg1, smoothstep(0.0, 0.75, length(q * vec2(1.0, 0.8))));
-  if (d >= 1.0) { outColor = vec4(bg, 1.0); return; }
   vec3 c = texture(uColor, vUv).rgb;
+  if (d >= 1.0) { outColor = vec4(bg + c, 1.0); return; }
   float L = ld(d);
   float sum = 0.0;
   for (int i = 0; i < 8; i++) {
@@ -707,6 +727,7 @@ void main() {
 
 export const LINES_VS = /* glsl */ `#version 300 es
 precision highp float;
+precision highp int;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in float aT;
 uniform vec3 uOffset;
@@ -724,6 +745,7 @@ void main() {
 
 export const LINES_FS = /* glsl */ `#version 300 es
 precision highp float;
+precision highp int;
 in float vT;
 uniform float uFade;
 uniform vec3 uTint;

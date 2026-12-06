@@ -225,7 +225,7 @@ function boot() {
   $('resetView').addEventListener('click', () => {
     const f = app.fields;
     if (!f) return;
-    app.cam.flyTo(app.cam.target.slice() as [number, number, number], 26, performance.now());
+    app.cam.flyTo(app.cam.target.slice() as [number, number, number], 15, performance.now());
     app.cam.yaw = 0.6;
     app.cam.pitch = 0.62;
     sheet.hidden = true;

@@ -1,4 +1,5 @@
 import type { App } from './app';
+import { carvedAt } from './scan/decode';
 
 /**
  * The survey as a standard binary PLY point cloud: world-space positions,
@@ -10,7 +11,7 @@ export function buildPly(app: App): { blob: Blob; count: number } {
   let n = 0;
   for (const c of app.cloud.chunks) {
     if (c.epoch > ve) continue;
-    for (let i = 0; i < c.n; i++) if (c.carved[i] > ve) n++;
+    for (let i = 0; i < c.n; i++) if (carvedAt(c.carved[i]) > ve) n++;
   }
   const header =
     'ply\nformat binary_little_endian 1.0\n' +
@@ -27,7 +28,7 @@ export function buildPly(app: App): { blob: Blob; count: number } {
   for (const c of app.cloud.chunks) {
     if (c.epoch > ve) continue;
     for (let i = 0; i < c.n; i++) {
-      if (c.carved[i] <= ve) continue;
+      if (carvedAt(c.carved[i]) <= ve) continue;
       dv.setFloat32(o, c.origin[0] + c.pos[i * 3], true);
       dv.setFloat32(o + 4, c.origin[1] + c.pos[i * 3 + 1], true);
       dv.setFloat32(o + 8, c.origin[2] + c.pos[i * 3 + 2], true);

@@ -5,6 +5,13 @@ import { lineageColor } from '../sim/genome';
 import { octDecode, Vec3 } from '../math';
 
 export const NEVER = 0xffff;
+/**
+ * Set on a carved epoch when a dot was retired because a finer look
+ * re-measured its surface: replaced, not lost, so it is never a ghost.
+ */
+export const RESOLVED = 0x8000;
+/** The epoch at which a dot stopped existing (NEVER reads as 0x7fff). */
+export const carvedAt = (v: number) => v & 0x7fff;
 
 /** What a returned ray hit. */
 export const PART = { ROCK: 0, STALK: 1, CUP_IN: 2, CUP_OUT: 3, CAP: 4, BODY: 5, CARVED: 6, HAZE: 7 } as const;
