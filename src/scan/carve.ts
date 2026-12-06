@@ -87,7 +87,7 @@ export function carveChunk(c: Carvable, g: ScanGeom, rays: RayMap, epoch: number
     }
     // Resolved: a much finer look confirms the surface where a coarse dot
     // sat. The fine dots now stand for it, so the coarse one retires.
-    if (newFoot < oldFoot * 0.5 && rays.hit[a] && rays.hit[b] && rays.hit[e] && rays.hit[f]) {
+    if (newFoot < oldFoot * 0.75 && rays.hit[a] && rays.hit[b] && rays.hit[e] && rays.hit[f]) {
       const tol = 1.5 * oldFoot + 2.5 * newFoot;
       const maxT = Math.max(rays.tEnd[a], rays.tEnd[b], rays.tEnd[e], rays.tEnd[f]);
       if (Math.abs(minT - d) < tol && Math.abs(maxT - d) < tol) {

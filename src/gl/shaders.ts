@@ -333,6 +333,10 @@ struct Scene { int ent; int carver; float haze; int hazeEnt; };
 
 // Full scene. sc.ent = entry of the nearest solid element (-1 rock); sc.carver
 // = entry of the carve that shaped the rock here; sc.haze = scattering density.
+// Set once a ray has echoed in haze: it then passes through mist to the
+// last return (multi-return LiDAR), so haze no longer limits its steps.
+bool gHazeDone = false;
+
 // lim = largest safe step given the acceleration grid and nearby haze.
 // Within a cell, carves are listed first so the rock is final before solids
 // are culled against it.
@@ -360,7 +364,7 @@ float mapScene(vec3 p, float fp, out float lim, inout OrgHit oh, out RockI ri, o
     float st = orgTex(idx, 5).w;
     int kind = int(st);
     if (kind == 6) {
-      if (uHazeOn == 0) continue;
+      if (uHazeOn == 0 || gHazeDone) continue;
       float r = t0.w;
       vec3 dp = p - t0.xyz;
       float q = dot(dp, dp) / (r * r);
@@ -463,6 +467,9 @@ uniform float uHazeK;       // scattering per metre at density 1
 
 layout(location = 0) out uvec4 o0;
 layout(location = 1) out uvec4 o1;
+// First return (a faint echo from haze), when there was one.
+layout(location = 2) out uvec4 o2;
+layout(location = 3) out uvec4 o3;
 
 uint packColor(vec3 col, float inten) {
   col = clamp(col, 0.0, 1.0);
@@ -493,7 +500,7 @@ void main() {
     fp0 = uFootprint; alpha = 0.0;
   }
 
-  float t = 0.0, tPrev = 0.0;
+  float t = 0.0, tPrev = 0.0, hazeT = 0.0;
   bool hit = false, hazed = false;
   int hazeEnt = -1;
   for (int i = 0; i < 400; i++) {
@@ -505,11 +512,17 @@ void main() {
     float eps = max(fp * 0.3, 1e-6 * (1.0 + t));
     if (d < eps) { hit = true; break; }
     float dt = min(d * 0.8, lim);
-    if (sc.haze > 0.0) {
+    if (sc.haze > 0.0 && !hazed) {
       // Fog and dust return light stochastically, as they do to real LiDAR.
+      // The echo is the first return; the pulse goes on to the last.
       float ps = 1.0 - exp(-uHazeK * sc.haze * dt);
       uint hh = hash1(hs ^ (uint(i + 1) * 0x9E3779B9u));
-      if (u2f(hh) < ps) { hazed = true; hazeEnt = sc.hazeEnt; t += u2f(hash1(hh + 1u)) * dt; break; }
+      if (u2f(hh) < ps) {
+        hazed = true;
+        gHazeDone = true;
+        hazeEnt = sc.hazeEnt;
+        hazeT = t + u2f(hash1(hh + 1u)) * dt;
+      }
     }
     tPrev = t;
     t += dt;
@@ -520,11 +533,14 @@ void main() {
   vec3 rel = (ro - uOrigin) + rd * t;
   if (hazed && hazeEnt >= 0) {
     vec4 t6 = orgTex(hazeEnt, 6), t0 = orgTex(hazeEnt, 0);
+    float hr = uPattern == 2 ? 1.0 : 1.0 / (1.0 + (hazeT * hazeT) / 6400.0);
+    vec3 hrel = (ro - uOrigin) + rd * hazeT;
     uint idw = uint(ownerOf(hazeEnt) + 1) | (7u << 16) | (1u << 24);
-    uint misc = 200u | (packScale(t0.w) << 8);
-    o0 = uvec4(floatBitsToUint(rel.x), floatBitsToUint(rel.y), floatBitsToUint(rel.z), packOct(-rd));
-    o1 = uvec4(packColor(t6.rgb, 0.08 + 0.25 * range), idw, misc, floatBitsToUint(t));
-    return;
+    o2 = uvec4(floatBitsToUint(hrel.x), floatBitsToUint(hrel.y), floatBitsToUint(hrel.z), packColor(t6.rgb, 0.08 + 0.25 * hr));
+    o3 = uvec4(idw, 200u | (packScale(t0.w) << 8), floatBitsToUint(hazeT), 0u);
+  } else {
+    o2 = uvec4(0u);
+    o3 = uvec4(0u);
   }
   if (!hit) {
     o0 = uvec4(0u);
@@ -612,7 +628,7 @@ uniform float uMaxEpoch;
 uniform float uFresh;      // seconds since the chunk was revealed
 uniform float uSweep;      // seconds the reveal sweep takes
 uniform float uCount;
-uniform int uGhost;        // 1 = drawing ghosts (carved points)
+uniform int uGhost;        // pass: 0 solid dots, 1 ghosts (carved), 2 mist echoes
 uniform float uOriginY;    // world y of chunk origin
 uniform float uFocusD;     // camera distance to orbit target
 
@@ -633,8 +649,13 @@ vec3 turbo(float x) {
 void hide() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vCol = vec4(0.0); vFlash = 0.0; }
 
 void main() {
+  int part = int(aLin.a * 255.0 + 0.5) & 7;
   bool carved = float(aCarved & 0x7fffu) <= uViewEpoch;
-  if (uEpoch > uViewEpoch || (uGhost == 1) != carved) { hide(); return; }
+  if (uEpoch > uViewEpoch) { hide(); return; }
+  // Mist is weather: drawn in its own pass, only in the epoch it was heard.
+  if ((part == 7) != (uGhost == 2)) { hide(); return; }
+  if (uGhost == 2 && (carved || uEpoch < uViewEpoch)) { hide(); return; }
+  if (uGhost != 2 && (uGhost == 1) != carved) { hide(); return; }
   // Re-measured by a finer look: replaced, not lost. No ghost.
   if (uGhost == 1 && (aCarved & 0x8000u) != 0u) { hide(); return; }
   float reveal = float(gl_VertexID) / max(uCount, 1.0) * uSweep;
@@ -646,21 +667,17 @@ void main() {
   float scanDist = length(aPos);
   float foot = max(scanDist * uAlpha, uFoot0) * 1.4;
   float px = foot * uPxPerUnit / w * uPtScale;
-  gl_PointSize = clamp(uGhost == 1 ? px * 0.6 : px, uMinPx, uMaxPx);
+  gl_PointSize = clamp(uGhost == 1 ? px * 0.6 : uGhost == 2 ? px * 0.8 : px, uMinPx, uGhost == 2 ? uMaxPx * 0.5 : uMaxPx);
   gl_Position = vec4(v.x * uFocal.x, v.y * uFocal.y, (log2(1.0 + w / uNearS) * uLogF - 1.0) * w, w);
 
-  int part = int(aLin.a * 255.0 + 0.5) & 7;
-  // Fog is weather: its echoes belong to the epoch they were heard in.
-  if (part == 7 && (uGhost == 1 || uEpoch < uViewEpoch)) { hide(); return; }
-  // Fog returns are faint, sparse echoes: small and dim.
-  if (part == 7) gl_PointSize = clamp(px * 0.4, uMinPx, uMaxPx * 0.5);
   vec3 c;
   if (uPalette == 0) c = aNat.rgb;
   else if (uPalette == 1) c = aLin.rgb;
   else if (uPalette == 2) c = turbo(0.08 + 0.84 * uEpoch / max(uMaxEpoch, 1.0)) * (0.55 + 0.6 * aNat.a);
   else if (uPalette == 3) c = mix(vec3(0.02, 0.03, 0.08), vec3(0.85, 0.95, 1.0), pow(aNat.a, 0.7));
   else c = turbo(fract((aPos.y + uOriginY) / 6.0 + 0.5) * 0.9 + 0.05);
-  if (part == 7) c = mix(c, vec3(0.55, 0.65, 0.8), 0.35) * 0.55;
+  // Mist glows faintly and adds up where it is thick.
+  if (part == 7) c = mix(c, vec3(0.66, 0.74, 0.86), 0.55) * 0.45;
   float flash = exp(-age * 3.0);
   vFlash = flash;
   c = mix(c, vec3(1.0, 0.92, 0.85), flash * 0.75);
@@ -682,7 +699,7 @@ void main() {
   vec2 d = gl_PointCoord - 0.5;
   float r2 = dot(d, d);
   if (r2 > 0.25) discard;
-  if (uGhost == 1) {
+  if (uGhost != 0) {
     outColor = vec4(vCol.rgb * (1.0 - r2 * 4.0), 1.0);
   } else {
     outColor = vec4(vCol.rgb, 1.0);

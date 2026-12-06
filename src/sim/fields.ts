@@ -177,6 +177,8 @@ export function readLit(r: ScanResult, f: Fields, spacing: number, sunY: number)
   const N = r.spec.w * r.spec.h;
   const o = r.origin;
   for (let k = 0; k < N; k++) {
+    // Sun that echoed in mist did not reach the ground.
+    if (r.d && r.d[k * 4] & (1 << 24)) continue;
     const b1 = r.b[k * 4 + 1];
     if (!(b1 & (1 << 24))) continue;
     const part = (b1 >>> 16) & 15;

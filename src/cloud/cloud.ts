@@ -166,7 +166,9 @@ export class Cloud {
     this.chunks = [];
   }
 
-  draw(p: Program, v: ViewParams, ghost: boolean) {
+  /** pass: 0 solid dots, 1 ghosts of carved dots, 2 mist echoes */
+  draw(p: Program, v: ViewParams, pass: 0 | 1 | 2) {
+    const ghost = pass === 1;
     const gl = this.gl;
     p.use();
     p.m3('uView', v.view);
@@ -180,11 +182,12 @@ export class Cloud {
     p.i1('uPalette', v.palette);
     p.f1('uViewEpoch', v.viewEpoch);
     p.f1('uMaxEpoch', v.maxEpoch);
-    p.i1('uGhost', ghost ? 1 : 0);
+    p.i1('uGhost', pass);
     p.f1('uFocusD', v.focusD);
     for (const c of this.chunks) {
       if (!c.vao || c.n === 0) continue;
       if (c.epoch > v.viewEpoch) continue;
+      if (pass === 2 && c.epoch < v.viewEpoch) continue;
       if (ghost && c.live === c.n && c.epoch <= v.viewEpoch && v.viewEpoch >= v.maxEpoch) continue;
       c.syncCarved(gl);
       p.f3('uOffset', c.origin[0] - v.camPos[0], c.origin[1] - v.camPos[1], c.origin[2] - v.camPos[2]);

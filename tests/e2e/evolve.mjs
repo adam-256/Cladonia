@@ -94,31 +94,41 @@ await idle();
 await page.waitForTimeout(1500);
 await page.screenshot({ path: `${OUT}${TAG}-overview.png` });
 
-// Portraits: the largest living sprite of each verb.
+// Portraits: the largest living sprite of each verb, plus the grandest fruiting body.
 const targets = await page.evaluate(() => {
   const w = window.__gl.app.world;
   const out = [];
+  const frame = (c, verb, label) => {
+    let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    const grow = (p, r) => { for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k] - r); hi[k] = Math.max(hi[k], p[k] + r); } };
+    for (const bl of c.blobs) {
+      if (bl.kind === 3) {
+        const R = c.t.flourish.reach * bl.s * 0.6;
+        grow([bl.a[0], bl.a[1] + R, bl.a[2]], R);
+      } else { grow(bl.a, bl.ra); grow(bl.b, bl.rb); }
+    }
+    out.push({ verb, label, id: c.id, name: c.name, blobs: c.blobs.length, centre: lo.map((l, k) => (l + hi[k]) / 2), size: Math.max(0.05, ...hi.map((h, k) => h - lo[k])) });
+  };
   for (const v of [0, 1, 2]) {
     const c = w.sprites.filter((s) => s.alive && s.t.verb === v && s.blobs.length).sort((a, b) => b.volume - a.volume)[0];
-    if (!c) continue;
-    let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
-    for (const bl of c.blobs) for (const p of [bl.a, bl.b]) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
-    out.push({ verb: v, id: c.id, name: c.name, blobs: c.blobs.length, centre: lo.map((l, k) => (l + hi[k]) / 2), size: Math.max(0.05, ...hi.map((h, k) => h - lo[k])) });
+    if (c) frame(c, v, 'verb' + v);
   }
+  const fl = w.sprites.filter((s) => s.alive && s.blobs.some((b) => b.kind === 3)).sort((a, b) => Math.max(...b.blobs.map((x) => (x.kind === 3 ? x.s : 0))) - Math.max(...a.blobs.map((x) => (x.kind === 3 ? x.s : 0))))[0];
+  if (fl) frame(fl, 0, 'fruit');
   return out;
 });
 for (const t of targets) {
   await page.evaluate((t) => {
     const c = window.__gl.app.cam;
     c.target = t.centre;
-    c.dist = Math.max(0.15, t.size * 1.6);
-    c.pitch = t.verb === 1 ? 0.9 : 0.45;
+    c.dist = Math.max(0.12, t.size * 1.5);
+    c.pitch = t.verb === 1 ? 0.9 : 0.35;
     c.vyaw = c.vpitch = 0;
   }, t);
   await page.evaluate(() => window.__gl.app.snapshot(0));
   await idle();
   await page.waitForTimeout(1500);
-  await page.screenshot({ path: `${OUT}${TAG}-verb${t.verb}.png` });
+  await page.screenshot({ path: `${OUT}${TAG}-${t.label}.png` });
   console.log('portrait', JSON.stringify(t));
 }
 writeFileSync(`${OUT}${TAG}-errors.txt`, errors.join('\n'));

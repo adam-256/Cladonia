@@ -82,17 +82,17 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
     gl.disable(gl.BLEND);
-    cloud.draw(this.pts, v, false);
+    cloud.draw(this.pts, v, 0);
 
-    // 2. history ghosts: added where free space is now, never through stone
-    if (this.ghosts) {
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE);
-      gl.depthMask(false);
-      cloud.draw(this.pts, v, true);
-      gl.depthMask(true);
-      gl.disable(gl.BLEND);
-    }
+    // 2. glows that do not shape the surface: mist echoes, and history
+    //    ghosts where free space is now (never through stone)
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.depthMask(false);
+    cloud.draw(this.pts, v, 2);
+    if (this.ghosts) cloud.draw(this.pts, v, 1);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
 
     // 3. eye-dome lighting to the screen
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);

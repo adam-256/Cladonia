@@ -230,6 +230,8 @@ function boot() {
     app.cam.pitch = 0.62;
     sheet.hidden = true;
   });
+  // The hosted single-file build runs where downloads are refused.
+  if (__SINGLE__) $('exportBtn').hidden = true;
   $('exportBtn').addEventListener('click', () => {
     if (!app.world) return;
     try {

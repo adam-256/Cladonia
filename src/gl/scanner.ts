@@ -28,8 +28,12 @@ export interface ScanResult {
   spec: ScanSpec;
   /** The origin exactly as the GPU saw it (float32-rounded). */
   origin: Vec3;
+  /** Last return: */
   a: Uint32Array; // rel.xyz bits, packed normal
   b: Uint32Array; // colour+intensity, id word, misc, tEnd bits
+  /** First return, from haze (null when the scan ignores haze): */
+  c: Uint32Array | null; // rel.xyz bits, colour+intensity
+  d: Uint32Array | null; // id word, misc, t bits, 0
 }
 
 /**
@@ -43,8 +47,7 @@ export class Scanner {
   cellTex: DataTex;
   listTex: DataTex;
   private fbo: WebGLFramebuffer;
-  private t0: WebGLTexture | null = null;
-  private t1: WebGLTexture | null = null;
+  private targets: WebGLTexture[] = [];
   private fw = 0;
   private fh = 0;
   private vao: WebGLVertexArrayObject;
@@ -90,15 +93,13 @@ export class Scanner {
 
   private ensureTargets(w: number, h: number) {
     const gl = this.gl;
-    if (w === this.fw && h === this.fh && this.t0) return;
-    if (this.t0) gl.deleteTexture(this.t0);
-    if (this.t1) gl.deleteTexture(this.t1);
-    this.t0 = makeTex(gl, gl.RGBA32UI, gl.RGBA_INTEGER, gl.UNSIGNED_INT, w, h);
-    this.t1 = makeTex(gl, gl.RGBA32UI, gl.RGBA_INTEGER, gl.UNSIGNED_INT, w, h);
+    if (w === this.fw && h === this.fh && this.targets.length) return;
+    for (const t of this.targets) gl.deleteTexture(t);
+    this.targets = [0, 1, 2, 3].map(() => makeTex(gl, gl.RGBA32UI, gl.RGBA_INTEGER, gl.UNSIGNED_INT, w, h));
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.t0, 0);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.t1, 0);
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    const att = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2, gl.COLOR_ATTACHMENT3];
+    this.targets.forEach((t, k) => gl.framebufferTexture2D(gl.FRAMEBUFFER, att[k], gl.TEXTURE_2D, t, 0));
+    gl.drawBuffers(att);
     const st = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     if (st !== gl.FRAMEBUFFER_COMPLETE) throw new Error('Scan framebuffer incomplete: 0x' + st.toString(16));
@@ -110,7 +111,8 @@ export class Scanner {
     this.ensureTargets(spec.w, spec.h);
     const n = spec.w * spec.h * 4;
     const o: Vec3 = [Math.fround(spec.origin[0]), Math.fround(spec.origin[1]), Math.fround(spec.origin[2])];
-    return { spec, origin: o, a: new Uint32Array(n), b: new Uint32Array(n) };
+    const echoes = spec.haze !== false;
+    return { spec, origin: o, a: new Uint32Array(n), b: new Uint32Array(n), c: echoes ? new Uint32Array(n) : null, d: echoes ? new Uint32Array(n) : null };
   }
 
   /** Trace rows [y0, y1) of the scan and read them back. */
@@ -176,6 +178,12 @@ export class Scanner {
     gl.readPixels(0, y0, s.w, rows, gl.RGBA_INTEGER, gl.UNSIGNED_INT, r.a, y0 * s.w * 4);
     gl.readBuffer(gl.COLOR_ATTACHMENT1);
     gl.readPixels(0, y0, s.w, rows, gl.RGBA_INTEGER, gl.UNSIGNED_INT, r.b, y0 * s.w * 4);
+    if (r.c && r.d) {
+      gl.readBuffer(gl.COLOR_ATTACHMENT2);
+      gl.readPixels(0, y0, s.w, rows, gl.RGBA_INTEGER, gl.UNSIGNED_INT, r.c, y0 * s.w * 4);
+      gl.readBuffer(gl.COLOR_ATTACHMENT3);
+      gl.readPixels(0, y0, s.w, rows, gl.RGBA_INTEGER, gl.UNSIGNED_INT, r.d, y0 * s.w * 4);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 

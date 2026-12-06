@@ -537,6 +537,7 @@ export class App {
     w.rng.s.set(s.world.rng);
     w.sprites = s.world.sprites.map((sp) => ({ ...sp, t: decodeTraits(sp.genome) }) as Sprite);
     w.byId = new Map(w.sprites.map((sp) => [sp.id, sp]));
+    w.recount();
     w.relics = s.world.relics;
     w.pool = s.world.pool;
     w.archive = new Map(s.world.archive.map((a) => [a.id, a]));

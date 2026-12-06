@@ -301,7 +301,8 @@ export class Spirits {
     return this.aliveBy[0] + this.aliveBy[1] + this.aliveBy[2];
   }
 
-  private recount() {
+  /** Recount the living by verb (after a restore, or before a step). */
+  recount() {
     this.aliveBy = [0, 0, 0];
     for (const s of this.sprites) if (s.alive) this.aliveBy[s.t.verb]++;
   }

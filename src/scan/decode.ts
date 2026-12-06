@@ -42,12 +42,22 @@ export function decodeScale(sb: number): number {
   return sb >= 254 ? Infinity : Math.pow(2, sb / 10 - 14);
 }
 
-/** Turn a display scan into cloud points (and the ray map for carving). */
+/** Did ray i echo in haze before its last return? */
+export const echoed = (r: ScanResult, i: number) => !!r.d && (r.d[i * 4] & (1 << 24)) !== 0;
+
+/**
+ * Turn a display scan into cloud points (and the ray map for carving). A
+ * ray that passed through mist gives two dots, as multi-return LiDAR does:
+ * the faint first echo, then the last return from whatever stopped it.
+ */
 export function decodePoints(r: ScanResult, pk: Packed | null): { data: ChunkData; rays: RayMap } {
   const { w, h } = r.spec;
   const N = w * h;
   let n = 0;
-  for (let i = 0; i < N; i++) if (r.b[i * 4 + 1] & (1 << 24)) n++;
+  for (let i = 0; i < N; i++) {
+    if (r.b[i * 4 + 1] & (1 << 24)) n++;
+    if (echoed(r, i)) n++;
+  }
   const pos = new Float32Array(n * 3);
   const nat = new Uint8Array(n * 4);
   const lin = new Uint8Array(n * 4);
@@ -56,7 +66,37 @@ export function decodePoints(r: ScanResult, pk: Packed | null): { data: ChunkDat
   const linCache = new Map<number, Vec3>();
   const nOwners = pk ? pk.ownerIds.length : 0;
   let k = 0;
+  const ownerColour = (owner: number, level: number): Vec3 | null => {
+    if (owner < 0 || owner >= nOwners || !pk) return null;
+    const key = owner * 16 + level;
+    let cached = linCache.get(key);
+    if (!cached) {
+      cached = lineageColor(pk.ownerHue[owner], level, pk.ownerAlive[owner] === 1);
+      linCache.set(key, cached);
+    }
+    return cached;
+  };
   for (let i = 0; i < N; i++) {
+    if (echoed(r, i)) {
+      // First return: a faint echo from the mist.
+      const c = r.c!, d = r.d!;
+      pos[k * 3] = bitsToFloat(c[i * 4]);
+      pos[k * 3 + 1] = bitsToFloat(c[i * 4 + 1]);
+      pos[k * 3 + 2] = bitsToFloat(c[i * 4 + 2]);
+      const col = c[i * 4 + 3];
+      nat[k * 4] = col >>> 24;
+      nat[k * 4 + 1] = (col >>> 16) & 255;
+      nat[k * 4 + 2] = (col >>> 8) & 255;
+      nat[k * 4 + 3] = col & 255;
+      const owner = (d[i * 4] & 0xffff) - 1;
+      const lc = ownerColour(owner, 0) ?? [0.5, 0.55, 0.6];
+      org[k] = owner >= 0 && owner < nOwners && pk ? pk.ownerIds[owner] : 0;
+      lin[k * 4] = Math.round(Math.min(1, lc[0]) * 255);
+      lin[k * 4 + 1] = Math.round(Math.min(1, lc[1]) * 255);
+      lin[k * 4 + 2] = Math.round(Math.min(1, lc[2]) * 255);
+      lin[k * 4 + 3] = PART.HAZE;
+      k++;
+    }
     const b1 = r.b[i * 4 + 1];
     rays.tEnd[i] = bitsToFloat(r.b[i * 4 + 3]);
     if (!(b1 & (1 << 24))) continue;
@@ -79,13 +119,7 @@ export function decodePoints(r: ScanResult, pk: Packed | null): { data: ChunkDat
       lc = [v * 1.05, v * 0.92, v * 0.85];
       org[k] = 0;
     } else {
-      const key = owner * 16 + level;
-      let cached = linCache.get(key);
-      if (!cached) {
-        const alive = pk.ownerAlive[owner] === 1;
-        cached = lineageColor(pk.ownerHue[owner], level, alive);
-        linCache.set(key, cached);
-      }
+      const cached = ownerColour(owner, level)!;
       lc = part === PART.CARVED ? [cached[0] * 0.55 + v * 0.4, cached[1] * 0.55 + v * 0.4, cached[2] * 0.55 + v * 0.4] : cached;
       org[k] = pk.ownerIds[owner];
       if (part !== PART.CARVED && part !== PART.HAZE) rays.orgAt[i] = org[k];
@@ -110,6 +144,13 @@ export function accumulateLight(r: ScanResult, energyPerRay: number, light: Floa
   const o = r.origin;
   let s = 0;
   for (let i = 0; i < N; i++) {
+    if (echoed(r, i)) {
+      // The pulse's energy went to the mist (an unbiased split, ray by ray):
+      // what lies behind the echo stays in its shade.
+      const ho = (r.d![i * 4] & 0xffff) - 1;
+      if (ho >= 0 && ho < light.length) light[ho] += energyPerRay;
+      continue;
+    }
     const b1 = r.b[i * 4 + 1];
     if (!(b1 & (1 << 24))) continue;
     const owner = (b1 & 0xffff) - 1;
